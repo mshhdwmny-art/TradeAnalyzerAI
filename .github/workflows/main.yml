@@ -144,7 +144,6 @@ jobs:
                           try {
                               val b = price("BTCUSDT"); val e = price("ETHUSDT"); val eu = price("EURUSDT"); val g = price("PAXGUSDT")
                               ui.post { tvPrice.text = "🟢 حي: BTC: $$b | ETH: $$e\nEUR/USD: $eu | الذهب: $$g" }
-                          } catch (_: Exception) { ui.post { tvPrice.text = "🟡 وضع قراءة الشاشة المباشر" } }
               private fun analyze() {
                   val k = getSharedPreferences("TradeAIPrefs", MODE_PRIVATE).getString("GEMINI_API_KEY", "")?.trim() ?: ""
                   if (k.isEmpty()) { tvRes.text = "⚠️ احفظ مفتاح Gemini API في التطبيق أولاً."; return }
