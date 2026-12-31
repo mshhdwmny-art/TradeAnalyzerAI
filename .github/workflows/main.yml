@@ -22,9 +22,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android
-        uses: android-actions/setup-android@v3
-
       - name: Build APK
         run: |
           unzip -q TradeAnalyzerAI_PhoneBuild.zip -d source
