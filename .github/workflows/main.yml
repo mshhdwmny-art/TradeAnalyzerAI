@@ -38,6 +38,7 @@ jobs:
 
           import android.app.*
           import android.content.*
+          import android.content.pm.ServiceInfo
           import android.graphics.*
           import android.graphics.drawable.GradientDrawable
           import android.hardware.display.*
@@ -68,27 +69,31 @@ jobs:
 
               override fun onBind(i: Intent?): IBinder? = null
 
-              override fun onCreate() {
-                  super.onCreate()
+              override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
                   if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("ai_ch", "Trade AI", NotificationManager.IMPORTANCE_LOW))
                   val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "ai_ch") else @Suppress("DEPRECATION") Notification.Builder(this)
-                  startForeground(101, nb.setContentTitle("Trade Analyzer AI").setContentText("المساعد العائم نشط").setSmallIcon(android.R.drawable.ic_dialog_info).build())
-                  initUI()
-                  livePrices()
-              }
+                  val notif = nb.setContentTitle("Trade Analyzer AI").setContentText("المساعد العائم نشط").setSmallIcon(android.R.drawable.ic_dialog_info).build()
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  } else {
+                      startForeground(101, notif)
+                  }
 
-              override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
                   val rc = i?.getIntExtra("RC", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
                   val d: Intent? = if (Build.VERSION.SDK_INT >= 33) i?.getParcelableExtra("DATA", Intent::class.java) else @Suppress("DEPRECATION") i?.getParcelableExtra("DATA")
-                  if (rc == Activity.RESULT_OK && d != null) {
+                  if (rc == Activity.RESULT_OK && d != null && mp == null) {
                       mp = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(rc, d)
                       val m = resources.displayMetrics
                       ir = ImageReader.newInstance(m.widthPixels / 2, m.heightPixels / 2, PixelFormat.RGBA_8888, 2)
                       vd = mp?.createVirtualDisplay("Cap", m.widthPixels / 2, m.heightPixels / 2, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, null)
+                      initUI()
+                      livePrices()
                   }
                   return START_STICKY
               }
+
               private fun initUI() {
+                  if (view != null) return
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
                   val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 16) }
                   val bub = TextView(this).apply {
@@ -140,18 +145,6 @@ jobs:
                               val b = price("BTCUSDT"); val e = price("ETHUSDT"); val eu = price("EURUSDT"); val g = price("PAXGUSDT")
                               ui.post { tvPrice.text = "🟢 حي: BTC: $$b | ETH: $$e\nEUR/USD: $eu | الذهب: $$g" }
                           } catch (_: Exception) { ui.post { tvPrice.text = "🟡 وضع قراءة الشاشة المباشر" } }
-                          Thread.sleep(4000)
-                      }
-                  }
-              }
-
-              private fun price(s: String): String {
-                  val c = URL("https://" + "https://binance.com").openConnection() as HttpURLConnection
-                  c.connectTimeout = 3000; c.readTimeout = 3000
-                  val v = JSONObject(c.inputStream.bufferedReader().readText()).getDouble("price")
-                  return if (v > 100) String.format("%.1f", v) else String.format("%.4f", v)
-              }
-
               private fun analyze() {
                   val k = getSharedPreferences("TradeAIPrefs", MODE_PRIVATE).getString("GEMINI_API_KEY", "")?.trim() ?: ""
                   if (k.isEmpty()) { tvRes.text = "⚠️ احفظ مفتاح Gemini API في التطبيق أولاً."; return }
@@ -185,8 +178,6 @@ jobs:
           }
           EOF
 
-          sed -i 's|https://binance.com|https://binance.com|g' app/src/main/java/com/tradeanalyzer/ai/FloatingAnalyzerService.kt
-
           cat << 'EOF' > app/src/main/java/com/tradeanalyzer/ai/MainActivity.kt
           package com.tradeanalyzer.ai
 
@@ -201,7 +192,7 @@ jobs:
           import androidx.activity.compose.*
           import androidx.activity.result.contract.ActivityResultContracts
           import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.*
+          import androidx.compose.*
           import androidx.compose.foundation.shape.RoundedCornerShape
           import androidx.compose.material3.*
           import androidx.compose.runtime.*
@@ -231,7 +222,7 @@ jobs:
                   }
               }
               Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                  Text("Trade Analyzer AI • v0.2.0", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                  Text("Trade Analyzer AI • v0.2.1", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
                   Text("مساعد التداول الذكي فوق جميع المنصات (Pocket Option • Binance • Quotex • MT4/5)", fontSize = 13.sp, color = Color(0xFF94A3B8))
                   Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)), shape = RoundedCornerShape(16.dp)) {
                       Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -263,5 +254,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TradeAnalyzerAI-APK-v2
+          name: TradeAnalyzerAI-APK-v2.1
           path: source/TradeAnalyzerAI/app/build/outputs/apk/debug/app-debug.apk
