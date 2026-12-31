@@ -109,3 +109,88 @@ jobs:
               private fun analyze() {
                   val k = getSharedPreferences("TradeAIPrefs", MODE_PRIVATE).getString("GEMINI_API_KEY", "")?.trim() ?: ""
                   if (k.isEmpty()) { tvRes.text = "⚠️ احفظ مفتاح Gemini API في التطبيق أولاً."; return }
+                  val img = ir?.acquireLatestImage() ?: run { tvRes.text = "⚠️ أعد تشغيل المساعد وامنح صلاحية الشاشة."; return }
+                  btnGo.isEnabled = false; tvRes.text = "🔍 جاري التحليل بالذكاء الاصطناعي..."
+                  val pl = img.planes[0]; val bmp = Bitmap.createBitmap(img.width + (pl.rowStride - pl.pixelStride * img.width) / pl.pixelStride, img.height, Bitmap.Config.ARGB_8888)
+                  bmp.copyPixelsFromBuffer(pl.buffer); img.close()
+                  exec.execute {
+                      try { val s = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 70, s); val res = gemini(k, Base64.encodeToString(s.toByteArray(), Base64.NO_WRAP)); ui.post { tvRes.text = res; btnGo.isEnabled = true } }
+                      catch (e: Exception) { ui.post { tvRes.text = "❌ خطأ: ${e.message}"; btnGo.isEnabled = true } }
+                  }
+              }
+
+              private fun gemini(k: String, b64: String): String {
+                  val c = URL(listOf("https://", "generativelanguage", ".googleapis.com", "/v1beta/models/gemini-2.0-flash:generateContent?key=$k").joinToString("")).openConnection() as HttpURLConnection
+                  c.requestMethod = "POST"; c.setRequestProperty("Content-Type", "application/json"); c.doOutput = true
+                  val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().apply {
+                      put(JSONObject().put("text", "حلل شارت التداول هذا باختصار بالعربية: 1- الأصل والسعر. 2- الاتجاه والشموع. 3- الدعم والمقاومة. 4- التوصية الفنية والسبب."))
+                      put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
+                  })))
+                  c.outputStream.use { it.write(body.toString().toByteArray()) }
+                  val raw = if (c.responseCode in 200..299) c.inputStream.bufferedReader().readText() else return "⚠️ خطأ (${c.responseCode}): ${c.errorStream?.bufferedReader()?.readText()}"
+                  return JSONObject(raw).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+              }
+
+              override fun onDestroy() { runFlag = false; super.onDestroy(); view?.let { wm.removeView(it) }; vd?.release(); mp?.stop() }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/tradeanalyzer/ai/MainActivity.kt
+          package com.tradeanalyzer.ai
+          import android.app.Activity; import android.content.*; import android.media.projection.MediaProjectionManager; import android.net.Uri; import android.os.*; import android.provider.Settings; import android.widget.Toast
+          import androidx.activity.ComponentActivity; import androidx.activity.compose.*; import androidx.activity.result.contract.ActivityResultContracts; import androidx.compose.foundation.layout.*; import androidx.compose.foundation.*; import androidx.compose.foundation.shape.RoundedCornerShape; import androidx.compose.material3.*; import androidx.compose.runtime.*; import androidx.compose.ui.Modifier; import androidx.compose.ui.graphics.Color; import androidx.compose.ui.platform.LocalContext; import androidx.compose.ui.text.font.FontWeight; import androidx.compose.ui.unit.*
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { MaterialTheme(colorScheme = darkColorScheme()) { Surface(Modifier.fillMaxSize(), color = Color(0xFF090E1A)) { MainUI() } } }
+              }
+          }
+
+          @Composable
+          fun MainUI() {
+              val ctx = LocalContext.current
+              val prefs = remember { ctx.getSharedPreferences("TradeAIPrefs", Context.MODE_PRIVATE) }
+              var key by remember { mutableStateOf(prefs.getString("GEMINI_API_KEY", "") ?: "") }
+              val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+                  if (r.resultCode == Activity.RESULT_OK && r.data != null) {
+                      val i = Intent(ctx, FloatingAnalyzerService::class.java).apply { putExtra("RC", r.resultCode); putExtra("DATA", r.data) }
+                      if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+                      Toast.makeText(ctx, "✅ تم تفعيل المساعد العائم!", Toast.LENGTH_LONG).show()
+                  }
+              }
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                  Text("Trade Analyzer AI • v0.2.1", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                  Text("مساعد التداول الذكي فوق جميع المنصات (Pocket Option • Binance • Quotex • MT4/5)", fontSize = 13.sp, color = Color(0xFF94A3B8))
+                  Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)), shape = RoundedCornerShape(16.dp)) {
+                      Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          Text("1. مفتاح Gemini API", fontWeight = FontWeight.Bold, color = Color.White)
+                          OutlinedTextField(value = key, onValueChange = { key = it }, placeholder = { Text("AIzaSy...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                          Button(onClick = { prefs.edit().putString("GEMINI_API_KEY", key.trim()).apply(); Toast.makeText(ctx, "✅ تم الحفظ", Toast.LENGTH_SHORT).show() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))) { Text("حفظ المفتاح") }
+                      }
+                  }
+                  Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)), shape = RoundedCornerShape(16.dp)) {
+                      Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          Text("2. صلاحية الظهور فوق التطبيقات", fontWeight = FontWeight.Bold, color = Color.White)
+                          OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }, modifier = Modifier.fillMaxWidth()) { Text("تفعيل الظهور فوق التطبيقات") }
+                      }
+                  }
+                  Button(onClick = {
+                      if (!Settings.canDrawOverlays(ctx)) { Toast.makeText(ctx, "فعّل الظهور فوق التطبيقات أولاً", Toast.LENGTH_SHORT).show(); return@Button }
+                      if (key.trim().isEmpty()) { Toast.makeText(ctx, "احفظ مفتاح API أولاً", Toast.LENGTH_SHORT).show(); return@Button }
+                      launch.launch((ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).createScreenCaptureIntent())
+                  }, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))) {
+                      Text("🚀 تشغيل المساعد العائم فوق المنصات", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                  }
+              }
+          }
+          EOF
+
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradeAnalyzerAI-APK-v2.1
+          path: source/TradeAnalyzerAI/app/build/outputs/apk/debug/app-debug.apk
